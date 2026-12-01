@@ -1,18 +1,68 @@
 # Enable logging rc options.
 common --announce_rc
 
-# Enable verbose failures for testing only.
-build --verbose_failures
+###############################################################################
+# Global options for building pybind11_protobuf.
+###############################################################################
 
-# Abseil requires C++14 at minimum.
+# Fix the python version
+build --@rules_python//python/config_settings:python_version=3.12
+
+###############################################################################
+# Per platform options
+###############################################################################
+
+# Automatically enable the platform-specific configurations below (e.g.,
+# `linux`, `macos`, `windows`) based on the host OS.
 build --enable_platform_specific_config
+
+###############################################################################
+# Options for Linux.
+###############################################################################
+
 build:linux --cxxopt=-std=c++17 --host_cxxopt=-std=c++17
+
+###############################################################################
+# Options for macOS.
+###############################################################################
+
+# Sets the default Apple platform to macOS.
+build --apple_platform_type=macos
+build:macos --features=-supports_dynamic_linker
 build:macos --cxxopt=-std=c++17 --host_cxxopt=-std=c++17
+build:macos --cxxopt=-mmacos-version-min=10.15 --host_cxxopt=-mmacos-version-min=10.15
+
+###############################################################################
+# Options for Windows.
+###############################################################################
+
 build:windows --cxxopt=/std:c++17 --host_cxxopt=/std:c++17
 
-# Enable logging error output.
-test --test_output=errors
-test --test_summary=detailed
+# Enable the runfiles symlink tree on Windows.
+startup --windows_enable_symlinks
+build:windows --enable_runfiles
 
-# https://bazel.build/configure/best-practices#bazelrc-file
+###############################################################################
+# Options for continuous integration.
+###############################################################################
+
+# All build options also apply to test as described by the "Option precedence"
+# section in https://bazel.build/run/bazelrc#bazelrc-syntax-semantics.
+
+# Show as many errors as possible.
+build:ci --keep_going
+
+# Show test errors.
+test:ci --test_output=errors
+
+# Skip tests that are too large to run on CI.
+test:ci --test_tag_filters=-noci
+
+# Print information only about tests executed.
+test:ci --test_summary=short
+
+###############################################################################
+# Put user-specific options in user.bazelrc
+# See https://bazel.build/configure/best-practices#bazelrc-file
+###############################################################################
 try-import %workspace%/user.bazelrc
