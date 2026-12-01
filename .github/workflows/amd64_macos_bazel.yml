@@ -43,7 +43,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set Java to OpenJDK 17 (Temurin)
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -55,7 +55,7 @@ jobs:
         run: |
           python --version
           python -m platform
-      - uses: bazel-contrib/setup-bazel@0.19.1
+      - uses: bazel-contrib/setup-bazel@0.19.2
         with:
           bazelisk-cache: true
           disk-cache: ${{github.workflow}}-${{matrix.mode}}-cxx${{matrix.cpp}}-py${{matrix.python}}
