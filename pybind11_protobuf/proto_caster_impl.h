@@ -13,6 +13,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/message.h"
@@ -123,7 +124,9 @@ struct proto_caster_load_impl<::google::protobuf::Message> {
             src, *descriptor_name)
             .release()));
     value = owned.get();
-    return owned->ParsePartialFromString(PyBytesAsStringView(serialized_bytes));
+    const absl::string_view serialized = PyBytesAsStringView(serialized_bytes);
+    pybind11::gil_scoped_release release;
+    return owned->ParsePartialFromString(serialized);
   }
 
   // ensure_owned ensures that the owned member contains a copy of the
