@@ -302,6 +302,7 @@ pybind_extension(
         "//pybind11_protobuf:native_proto_caster",
         "@com_google_absl//absl/strings",
         "@com_google_absl//absl/time",
+        "@com_google_protobuf//:protobuf",
         "@pybind11_abseil//pybind11_abseil:absl_casters",
     ],
 )
@@ -312,9 +313,9 @@ py_test(
     data = [":thread_module"],
     deps = [
         ":test_py_pb2",
+        "@com_google_protobuf//:protobuf_python",
         "@com_google_absl_py//absl/testing:absltest",
         "@com_google_absl_py//absl/testing:parameterized",
-        "@com_google_protobuf//:protobuf_python",
         requirement("absl_py"),
     ],
 )

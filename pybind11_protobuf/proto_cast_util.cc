@@ -13,8 +13,9 @@
 #include <unordered_set>
 #include <utility>
 
-#include "absl/debugging/leak_check.h"
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/debugging/leak_check.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/memory/memory.h"
@@ -23,6 +24,7 @@
 #include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/types/optional.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
@@ -185,7 +187,9 @@ class GlobalState {
   py::object get_prototype_;
   py::object get_message_class_;
 
-  absl::flat_hash_map<std::string, py::module_> import_cache_;
+  absl::Mutex import_cache_mutex_;
+  absl::flat_hash_map<std::string, py::module_> import_cache_
+      ABSL_GUARDED_BY(import_cache_mutex_);
 };
 
 GlobalState::GlobalState() {
@@ -225,22 +229,37 @@ GlobalState::GlobalState() {
 }
 
 py::module_ GlobalState::ImportCached(const std::string& module_name) {
-  auto cached = import_cache_.find(module_name);
-  if (cached != import_cache_.end()) {
-    return cached->second;
+  {
+    absl::MutexLock lock(&import_cache_mutex_);
+    auto cached = import_cache_.find(module_name);
+    if (cached != import_cache_.end()) {
+      return cached->second;
+    }
   }
   auto module = py::module_::import(module_name.c_str());
-  import_cache_[module_name] = module;
-  return module;
+  absl::optional<py::module_> result;
+  {
+    absl::MutexLock lock(&import_cache_mutex_);
+    auto [it, _] = import_cache_.try_emplace(module_name, std::move(module));
+    result.emplace(it->second);
+  }
+  return std::move(*result);
 }
 
 py::object GlobalState::PyMessageInstance(const Descriptor* descriptor) {
   auto module_name =
       InferPythonModuleNameFromDescriptorFileName(descriptor->file()->name());
   if (!module_name.empty()) {
-    auto cached = import_cache_.find(module_name);
-    if (cached != import_cache_.end()) {
-      return ResolveDescriptor(cached->second, descriptor)();
+    absl::optional<py::module_> cached_module;
+    {
+      absl::MutexLock lock(&import_cache_mutex_);
+      auto cached = import_cache_.find(module_name);
+      if (cached != import_cache_.end()) {
+        cached_module.emplace(cached->second);
+      }
+    }
+    if (cached_module) {
+      return ResolveDescriptor(*cached_module, descriptor)();
     }
   }
 
@@ -248,6 +267,19 @@ py::object GlobalState::PyMessageInstance(const Descriptor* descriptor) {
   if (global_pool_) {
     try {
       auto d = find_message_type_by_name_(descriptor->full_name());
+      if (!module_name.empty()) {
+        py::object existing = py::reinterpret_steal<py::object>(
+            PyImport_GetModule(py::str(module_name).ptr()));
+        if (!existing) {
+          PyErr_Clear();
+        } else {
+          try {
+            py::module_::import(module_name.c_str());
+          } catch (py::error_already_set&) {
+            PyErr_Clear();
+          }
+        }
+      }
       py::object p;
       if (get_message_class_) {
         p = get_message_class_(d);
@@ -310,11 +342,12 @@ class PythonDescriptorPoolWrapper {
   // its data will be deleted when the Python object is deleted.
   const Data* GetPoolFromPythonPool(py::handle python_pool) {
     PyObject* key = python_pool.ptr();
-    // Get or create an entry for this key.
-    auto& pool_entry = pools_map[key];
-    if (pool_entry.database) {
-      // Found in cache, return it.
-      return &pool_entry;
+    {
+      absl::MutexLock lock(&pools_mutex_);
+      auto it = pools_map_.find(key);
+      if (it != pools_map_.end()) {
+        return it->second.get();
+      }
     }
 
     // An attempt at cleanup could be made by using a py::weakref to the
@@ -343,9 +376,17 @@ class PythonDescriptorPoolWrapper {
       factory->SetDelegateToGeneratedFactory(true);
     }
 
-    // Cache the created objects.
-    pool_entry = Data{std::move(database), std::move(pool), std::move(factory)};
-    return &pool_entry;
+    // Cache the created objects. Keep `data` outside `pools_mutex_` so a losing
+    // concurrent racer destroys `Data` after unlocking `pools_mutex_`.
+    auto data = absl::make_unique<Data>(
+        Data{std::move(database), std::move(pool), std::move(factory)});
+    const Data* result = nullptr;
+    {
+      absl::MutexLock lock(&pools_mutex_);
+      auto [it, _] = pools_map_.try_emplace(key, std::move(data));
+      result = it->second.get();
+    }
+    return result;
   }
 
  private:
@@ -370,6 +411,7 @@ class PythonDescriptorPoolWrapper {
         const std::string& filename,
 #endif
         FileDescriptorProto* output) override {
+      py::gil_scoped_acquire acquire;
       try {
         auto file = pool_.attr("FindFileByName")(filename);
         return CopyToFileDescriptorProto(file, output);
@@ -392,6 +434,7 @@ class PythonDescriptorPoolWrapper {
         const std::string& symbol_name,
 #endif
         FileDescriptorProto* output) override {
+      py::gil_scoped_acquire acquire;
       try {
         auto file = pool_.attr("FindFileContainingSymbol")(symbol_name);
         return CopyToFileDescriptorProto(file, output);
@@ -416,6 +459,7 @@ class PythonDescriptorPoolWrapper {
         const std::string& containing_type,
 #endif
         int field_number, FileDescriptorProto* output) override {
+      py::gil_scoped_acquire acquire;
       try {
         auto descriptor = pool_.attr("FindMessageTypeByName")(containing_type);
         // Keep the intermediate FieldDescriptor in a named variable so that it
@@ -451,7 +495,9 @@ class PythonDescriptorPoolWrapper {
   };
 
   // This map caches the wrapped objects, indexed by DescriptorPool address.
-  absl::flat_hash_map<PyObject*, Data> pools_map;
+  absl::Mutex pools_mutex_;
+  absl::flat_hash_map<PyObject*, std::unique_ptr<Data>> pools_map_
+      ABSL_GUARDED_BY(pools_mutex_);
 };
 
 }  // namespace
@@ -584,13 +630,20 @@ std::unique_ptr<Message> AllocateCProtoFromPythonSymbolDatabase(
       PythonDescriptorPoolWrapper::instance()->GetPoolFromPythonPool(*pool);
   // The following call will query the DescriptorDatabase, which fetches the
   // necessary Python descriptors and feeds them into the C++ pool.
-  // The result stays cached as long as the Python pool stays alive.
-  const Descriptor* descriptor =
-      pool_data->pool->FindMessageTypeByName(full_name);
+  // Release the GIL before entering C++ DescriptorPool / DynamicMessageFactory
+  // locks; DescriptorPoolDatabase callbacks re-acquire the GIL if needed.
+  const Descriptor* descriptor = nullptr;
+  const Message* prototype = nullptr;
+  {
+    py::gil_scoped_release release;
+    descriptor = pool_data->pool->FindMessageTypeByName(full_name);
+    if (descriptor != nullptr) {
+      prototype = pool_data->factory->GetPrototype(descriptor);
+    }
+  }
   if (!descriptor) {
     throw py::type_error("Could not find descriptor: " + full_name);
   }
-  const Message* prototype = pool_data->factory->GetPrototype(descriptor);
   if (!prototype) {
     throw py::type_error("Unable to get prototype for " + full_name);
   }

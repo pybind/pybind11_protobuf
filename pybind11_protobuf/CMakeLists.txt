@@ -32,10 +32,12 @@ add_library(pybind11_protobuf::pybind11_native_proto_caster ALIAS
 
 target_link_libraries(
   pybind11_native_proto_caster
-  PUBLIC absl::flat_hash_map
+  PUBLIC absl::core_headers
+         absl::flat_hash_map
          absl::flat_hash_set
          absl::hash
          absl::strings
+         absl::synchronization
          absl::optional
          protobuf::libprotobuf
          pybind11::pybind11)
@@ -56,10 +58,12 @@ add_library(pybind11_protobuf::pybind11_wrapped_proto_caster ALIAS
 
 target_link_libraries(
   pybind11_wrapped_proto_caster
-  PUBLIC absl::flat_hash_map
+  PUBLIC absl::core_headers
+         absl::flat_hash_map
          absl::flat_hash_set
          absl::hash
          absl::strings
+         absl::synchronization
          absl::optional
          protobuf::libprotobuf
          pybind11::pybind11)
