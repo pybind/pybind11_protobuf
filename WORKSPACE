@@ -50,11 +50,11 @@ http_archive(
     ],
 )
 
-git_repository(
+http_archive(
     name = "rules_python",
-    commit = "1944874f6ba507f70d8c5e70df84622e0c783254",
-    #tag = "0.40.0",
-    remote = "https://github.com/bazelbuild/rules_python.git",
+    sha256 = "44e988b012873b47c710f53bfcd561e023f90417eb2991da61cf9205e2f16f6a",
+    strip_prefix = "rules_python-2.5.2",
+    url = "https://github.com/bazel-contrib/rules_python/releases/download/2.5.2/rules_python-2.5.2.tar.gz",
 )
 
 load("@rules_python//python:repositories.bzl", "py_repositories", "python_register_multi_toolchains")
