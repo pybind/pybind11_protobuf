@@ -25,7 +25,8 @@
 // #define PYBIND11_PROTOBUF_ASSUME_FULL_ABI_COMPATIBILITY
 
 #if defined(__GNUC__)
-#define PYBIND11_PROTOBUF_DEFAULT_VISIBILITY __attribute__((visibility("default")))
+#define PYBIND11_PROTOBUF_DEFAULT_VISIBILITY \
+  __attribute__((visibility("default")))
 #else
 #define PYBIND11_PROTOBUF_DEFAULT_VISIBILITY
 #endif
