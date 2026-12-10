@@ -11,6 +11,7 @@ licenses(["notice"])
 py_library(
     name = "compare",
     srcs = ["compare.py"],
+    type_checking = False,
     visibility = ["//visibility:public"],
     deps = ["@com_google_protobuf//:protobuf_python"],
 )
