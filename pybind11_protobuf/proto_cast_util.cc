@@ -10,6 +10,7 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 #include <utility>
 
@@ -313,6 +314,32 @@ py::object GlobalState::PyMessageInstance(const Descriptor* descriptor) {
                    module_name, "?"));
 }
 
+// Detect DescriptorPool::Options (added in Protobuf 38) so builds against older
+// Protobuf releases can still fall back to internal_set_underlay.
+template <typename Pool, typename = void>
+struct HasDescriptorPoolOptions : std::false_type {};
+
+template <typename Pool>
+struct HasDescriptorPoolOptions<Pool, std::void_t<typename Pool::Options>>
+    : std::true_type {};
+
+template <typename Pool>
+std::unique_ptr<Pool> MakeDescriptorPool(DescriptorDatabase* database,
+                                         const Pool* underlay) {
+  if constexpr (HasDescriptorPoolOptions<Pool>::value) {
+    typename Pool::Options options;
+    options.fallback_database = database;
+    options.underlay = underlay;
+    return std::make_unique<Pool>(options);
+  } else {
+    auto pool = std::make_unique<Pool>(database);
+    if (underlay != nullptr) {
+      pool->internal_set_underlay(underlay);
+    }
+    return pool;
+  }
+}
+
 // Create C++ DescriptorPools based on Python DescriptorPools.
 // The Python pool will provide message definitions when they are needed.
 // This gives an efficient way to create C++ Messages from Python definitions.
@@ -358,8 +385,6 @@ class PythonDescriptorPoolWrapper {
 
     auto database = absl::make_unique<DescriptorPoolDatabase>(
         py::reinterpret_borrow<py::object>(python_pool));
-    auto pool = absl::make_unique<DescriptorPool>(database.get());
-    auto factory = absl::make_unique<DynamicMessageFactory>(pool.get());
     // When wrapping the Python descriptor_poool.Default(), apply an important
     // optimization:
     // - the pool is based on the C++ generated_pool(), so that compiled
@@ -371,8 +396,13 @@ class PythonDescriptorPoolWrapper {
     //   the proto_caster class.
     // This is done only for the Default pool, because generated C++ modules
     // and generated Python modules are built from the same .proto sources.
-    if (python_pool.is(GlobalState::instance()->global_pool())) {
-      pool->internal_set_underlay(DescriptorPool::generated_pool());
+    const bool is_global_pool =
+        python_pool.is(GlobalState::instance()->global_pool());
+    auto pool = MakeDescriptorPool<DescriptorPool>(
+        database.get(),
+        is_global_pool ? DescriptorPool::generated_pool() : nullptr);
+    auto factory = absl::make_unique<DynamicMessageFactory>(pool.get());
+    if (is_global_pool) {
       factory->SetDelegateToGeneratedFactory(true);
     }
 
